@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  NIBOMO_COMPANION_SOURCE_SHA: 'b58ab5b5cf6ecf902d42c65a832823b0734bd873'
+  NIBOMO_COMPANION_SOURCE_SHA: 'f9e2f0d834b1977a469931a69151443114c83efd'
 
 jobs:
   claude:
