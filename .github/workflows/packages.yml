@@ -1,11 +1,14 @@
-name: Plugin packages
+name: Claude release packages
 
 on:
   push:
-  pull_request:
+    branches: ['ci/claude-release-1.47.0']
 
 permissions:
   contents: read
+
+env:
+  NIBOMO_COMPANION_SOURCE_SHA: '6b3129f944de8e7f16640f7c9935d54954c3bffb'
 
 jobs:
   packages:
@@ -16,8 +19,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ env.NIBOMO_COMPANION_SOURCE_SHA }}
           path: companion
           persist-credentials: false
+      - name: Verify the exact companion source
+        run: |
+          actual_source=$(git rev-parse HEAD)
+          test "$actual_source" = "$NIBOMO_COMPANION_SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          printf 'Validated companion source: %s\n' "$actual_source" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: kirill-markin/flashcards-open-source-app/.github/actions/checkout-core-source@408ff05aeba23e299d05a0acd307e6c77b6693b6
       - uses: actions/setup-node@v7
         with:
@@ -26,6 +36,8 @@ jobs:
         run: npx --yes @anthropic-ai/claude-code@2.1.288 plugin validate .
       - name: Install schema validation dependencies
         run: python -m pip install -r ../core/scripts/plugins/requirements-ci.txt
+      - name: Validate MCP Registry manifest
+        run: python ../core/scripts/plugins/validate_mcp_registry.py .
       - name: Validate portable schemas and shared wiring
         run: |
           python - <<'PY'
@@ -227,8 +239,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ env.NIBOMO_COMPANION_SOURCE_SHA }}
           path: companion
           persist-credentials: false
+      - name: Verify the exact companion source
+        working-directory: companion
+        run: |
+          actual_source=$(git rev-parse HEAD)
+          test "$actual_source" = "$NIBOMO_COMPANION_SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          printf 'Validated companion source: %s\n' "$actual_source" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: kirill-markin/flashcards-open-source-app/.github/actions/checkout-core-source@408ff05aeba23e299d05a0acd307e6c77b6693b6
       - uses: actions/setup-node@v7
         with:
