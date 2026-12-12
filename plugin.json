@@ -45,9 +45,7 @@
           "Quiz me on my due Nibomo cards, one question at a time.",
           "Audit my Nibomo flashcards and show suggested improvements before editing."
         ],
-        "brandColor": "#FF6719",
-        "composerIcon": "./assets/icon.svg",
-        "logo": "./assets/icon.svg"
+        "brandColor": "#FF6719"
       },
       "publication": {
         "translations": {
