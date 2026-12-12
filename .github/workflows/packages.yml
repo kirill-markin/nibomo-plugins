@@ -1,4 +1,4 @@
-name: Claude release packages
+name: Claude release package
 
 on:
   push:
@@ -8,11 +8,12 @@ permissions:
   contents: read
 
 env:
-  NIBOMO_COMPANION_SOURCE_SHA: '6b3129f944de8e7f16640f7c9935d54954c3bffb'
+  NIBOMO_COMPANION_SOURCE_SHA: 'b58ab5b5cf6ecf902d42c65a832823b0734bd873'
 
 jobs:
-  packages:
+  claude:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     defaults:
       run:
         working-directory: companion
@@ -26,237 +27,64 @@ jobs:
         run: |
           actual_source=$(git rev-parse HEAD)
           test "$actual_source" = "$NIBOMO_COMPANION_SOURCE_SHA"
-          test -z "$(git status --porcelain)"
+          test -z "$(git status --porcelain --untracked-files=all)"
           printf 'Validated companion source: %s\n' "$actual_source" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: kirill-markin/flashcards-open-source-app/.github/actions/checkout-core-source@408ff05aeba23e299d05a0acd307e6c77b6693b6
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-      - name: Validate Claude plugin
+      - name: Validate with the official Claude CLI
         run: npx --yes @anthropic-ai/claude-code@2.1.288 plugin validate .
-      - name: Install schema validation dependencies
-        run: python -m pip install -r ../core/scripts/plugins/requirements-ci.txt
-      - name: Validate MCP Registry manifest
-        run: python ../core/scripts/plugins/validate_mcp_registry.py .
-      - name: Validate portable schemas and shared wiring
+      - name: Verify the source inventory and Claude ZIP
         run: |
-          python - <<'PY'
+          git archive --format=zip --output="$RUNNER_TEMP/nibomo-1.47.0-claude.zip" "$NIBOMO_COMPANION_SOURCE_SHA"
+          python3 - <<'PY'
+          import hashlib
           import json
-          import urllib.request
+          import os
           from pathlib import Path
-
-          import jsonschema
-          import yaml
-
-          root = Path('.')
-          schemas = {}
-          for filename in ['plugin.json', 'mcp.json']:
-              data = json.loads((root / filename).read_text())
-              with urllib.request.urlopen(data['$schema'], timeout=30) as response:
-                  schema = json.load(response)
-              schemas[filename] = schema
-              jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(data)
-          portable = json.loads((root / 'plugin.json').read_text())
-          openai_identity = json.loads((root / 'openai-package.json').read_text())
-          assert 'name' in openai_identity and set(openai_identity) <= {'name', 'mcpAuth'}, 'Unexpected OpenAI package configuration'
-          jsonschema.Draft202012Validator(schemas['plugin.json'], format_checker=jsonschema.FormatChecker()).validate({**portable, 'name': openai_identity['name']})
-          interface = portable['extensions']['com.openai']['interface']
-          for field, maximum in [('displayName', 30), ('shortDescription', 30), ('longDescription', 4000), ('developerName', 80)]:
-              assert isinstance(interface[field], str) and 0 < len(interface[field]) <= maximum, f'OpenAI submission limit exceeded: {field}'
-          registry = json.loads((root / 'server.json').read_text())
-          assert registry['version'] == portable['version'], 'MCP Registry manifest disagrees on version'
-          claude = json.loads((root / '.claude-plugin/plugin.json').read_text())
-          for field in ['name', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords']:
-              assert portable[field] == claude[field], f'Manifests disagree on {field}'
-          endpoint = 'https://mcp.nibomo.com/mcp'
-          gemini = json.loads((root / 'gemini-extension.json').read_text())
-          assert set(gemini) == {'name', 'version', 'description', 'mcpServers'}, 'Unexpected Gemini manifest fields'
-          for field in ['name', 'version']:
-              assert gemini[field] == portable[field], f'Gemini manifest disagrees on {field}'
-          assert isinstance(gemini['description'], str) and all(value in gemini['description'] for value in ['Nibomo', 'MCP', portable['homepage']]), 'Missing Gemini description or website'
-          assert gemini['mcpServers'] == {'nibomo': {'httpUrl': endpoint}}, 'Wrong Gemini MCP configuration'
-          for filename in ['mcp.json', '.mcp.json']:
-              servers = json.loads((root / filename).read_text())['mcpServers']
-              assert list(servers) == ['nibomo'], f'Unexpected connector in {filename}'
-              assert servers['nibomo']['url'] == endpoint, f'Wrong endpoint in {filename}'
-          for skill in (root / 'skills').iterdir():
-              metadata = yaml.safe_load((skill / 'agents/openai.yaml').read_text())
-              dependency = metadata['dependencies']['tools']
-              assert len(dependency) == 1 and dependency[0]['url'] == endpoint, f'Wrong dependency in {skill}'
-              assert dependency[0]['value'] == 'nibomo' and dependency[0]['transport'] == 'streamable_http', f'Wrong transport in {skill}'
-          print('Portable schemas, manifest identities including Gemini, MCP Registry version, and shared MCP wiring passed.')
-          PY
-      - name: Build all installable archives
-        run: python ../core/scripts/plugins/package_plugins.py .
-      - name: Validate OpenAI MCP configuration and optional vendor OAuth metadata
-        run: |
-          python - <<'PY'
-          import copy
-          import json
-          import urllib.request
-          from pathlib import Path
+          import subprocess
           from zipfile import ZipFile
 
-          import jsonschema
-
-          base = json.loads(Path('mcp.json').read_text())
-          config = json.loads(Path('openai-package.json').read_text())
-          version = json.loads(Path('plugin.json').read_text())['version']
-          # OpenAI documents this extension; the portable 1.0.0 schema disallows it.
-          vendor_schema = {
-              'type': 'object',
-              'properties': {
-                  'com.openai': {
-                      'type': 'object',
-                      'properties': {
-                          'auth': {
-                              'type': 'object',
-                              'properties': {
-                                  'type': {'const': 'oauth'},
-                                  'client': {
-                                      'type': 'object',
-                                      'properties': {'mode': {'const': 'dcr'}},
-                                      'required': ['mode'],
-                                      'additionalProperties': False,
-                                  },
-                              },
-                              'required': ['type', 'client'],
-                              'additionalProperties': False,
-                          },
-                      },
-                      'required': ['auth'],
-                      'additionalProperties': False,
-                  },
-              },
-              'required': ['com.openai'],
-              'additionalProperties': False,
+          expected_files = {
+              '.claude-plugin/plugin.json',
+              '.mcp.json',
+              'LICENSE',
+              'README.md',
+              'references/nibomo-api.md',
+              'references/nibomo-review.md',
+              'skills/create-flashcards/SKILL.md',
+              'skills/improve-flashcards/SKILL.md',
+              'skills/study-due-cards/SKILL.md',
           }
-          assert set(base['mcpServers']) == {'nibomo'}, 'Unexpected OpenAI MCP server'
-          assert 'extensions' not in base['mcpServers']['nibomo'], 'Portable base must not contain vendor extensions'
-          assert not base['mcpServers']['nibomo'].get('headers'), 'OpenAI MCP headers must be empty or absent'
-          expected = copy.deepcopy(base)
-          if 'mcpAuth' in config:
-              expected_extensions = {'com.openai': {'auth': config['mcpAuth']}}
-              jsonschema.Draft202012Validator(vendor_schema).validate(expected_extensions)
-              expected['mcpServers']['nibomo']['extensions'] = expected_extensions
-          with ZipFile(f'dist/nibomo-{version}-openai.zip') as archive:
-              generated_bytes = archive.read('mcp.json')
-              generated = json.loads(generated_bytes)
-          if 'mcpAuth' not in config:
-              assert generated_bytes == Path('mcp.json').read_bytes(), 'Existing-connection MCP must match portable source byte-for-byte'
-          assert generated == expected, 'OpenAI MCP configuration drifted from the complete source projection'
-          projection = copy.deepcopy(generated)
-          if 'mcpAuth' in config:
-              extensions = projection['mcpServers']['nibomo'].pop('extensions')
-              jsonschema.Draft202012Validator(vendor_schema).validate(extensions)
-          assert projection == base, 'OpenAI adapter changed portable MCP fields'
-          with urllib.request.urlopen(base['$schema'], timeout=30) as response:
-              schema = json.load(response)
-          jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(projection)
-          if 'mcpAuth' in config:
-              print('OpenAI vendor OAuth/DCR contract and complete official portable base projection passed.')
-          else:
-              print('Complete OpenAI MCP configuration passed the official portable schema with no auth override.')
-          PY
-      - name: Verify archive contents and generated manifests
-        run: |
-          python - <<'PY'
-          import copy
-          import json
-          from pathlib import Path
-          from zipfile import ZipFile
+          tracked = subprocess.check_output(['git', 'ls-files', '--stage', '-z']).decode().split('\0')[:-1]
+          assert all(entry.startswith('100644 ') for entry in tracked), 'Expected only regular, non-executable files'
+          assert {entry.split('\t', 1)[1] for entry in tracked} == expected_files, 'Unexpected Claude source files'
+          for name in expected_files:
+              data = Path(name).read_bytes()
+              data.decode('utf-8')
+              assert b'\x00' not in data and not data.startswith(b'#!'), name
 
-          import jsonschema
+          manifest = Path('.claude-plugin/plugin.json').read_bytes()
+          assert hashlib.sha256(manifest).hexdigest() == 'e345c41d57ef2248f8b9bd978df8d64c42ccddb5cee71fb0c007baa9cc1eba75', 'Claude manifest changed'
+          connector = json.loads(Path('.mcp.json').read_text())
+          assert connector == {'mcpServers': {'nibomo': {'type': 'http', 'url': 'https://mcp.nibomo.com/mcp'}}}, 'Unexpected MCP configuration'
+          assert len(Path('README.md').read_text().split()) >= 40, 'README is too short'
 
-          root = Path('.')
-          portable = json.loads((root / 'plugin.json').read_text())
-          version = portable['version']
-          shared = {Path('README.md'), Path('LICENSE')}
-          shared.update(path for folder in ['skills', 'assets', 'references'] for path in Path(folder).rglob('*') if path.is_file())
-          formats = {
-              'claude': {'.claude-plugin/plugin.json', '.mcp.json'},
-              'openai': {'plugin.json', 'mcp.json'},
-              'gemini': {'gemini-extension.json'},
-              'antigravity': {'plugin.json', 'mcp_config.json'},
-          }
-          assert set(Path('dist').glob('*.zip')) == {Path(f'dist/nibomo-{version}-{platform}.zip') for platform in formats}, 'Unexpected archive set'
-          for platform, manifests in formats.items():
-              with ZipFile(f'dist/nibomo-{version}-{platform}.zip') as archive:
-                  expected = {str(path) for path in shared} | manifests
-                  assert set(archive.namelist()) == expected and len(archive.namelist()) == len(expected), f'Wrong contents in {platform} archive'
-                  for path in shared:
-                      assert archive.read(str(path)) == path.read_bytes(), f'Changed shared file in {platform}: {path}'
-                  if platform == 'openai':
-                      identity = json.loads((root / 'openai-package.json').read_text())
-                      assert json.loads(archive.read('plugin.json')) == {**portable, 'name': identity['name']}, 'OpenAI archive changed more than its assigned package identity'
-                      expected_mcp = copy.deepcopy(json.loads(Path('mcp.json').read_text()))
-                      if 'mcpAuth' in identity:
-                          expected_mcp['mcpServers']['nibomo']['extensions'] = {'com.openai': {'auth': identity['mcpAuth']}}
-                      else:
-                          assert archive.read('mcp.json') == Path('mcp.json').read_bytes(), 'Changed existing-connection OpenAI MCP source'
-                      assert json.loads(archive.read('mcp.json')) == expected_mcp, 'OpenAI archive changed more than its configured MCP projection'
-                  elif platform != 'antigravity':
-                      for filename in manifests:
-                          assert archive.read(filename) == Path(filename).read_bytes(), f'Changed manifest in {platform}: {filename}'
-                  else:
-                      manifest = json.loads(archive.read('plugin.json'))
-                      # The inline official contract avoids relying on the unavailable remote schema.
-                      jsonschema.Draft202012Validator({
-                          'type': 'object',
-                          'properties': {
-                              'name': {'type': 'string', 'pattern': '^[a-zA-Z0-9-_]+$'},
-                              'description': {'type': 'string'},
-                          },
-                          'required': ['name'],
-                          'additionalProperties': False,
-                      }).validate(manifest)
-                      assert manifest == {field: portable[field] for field in ['name', 'description']}, 'Wrong Antigravity identity'
-                      assert json.loads(archive.read('mcp_config.json')) == {'mcpServers': {'nibomo': {'serverUrl': 'https://mcp.nibomo.com/mcp'}}}, 'Wrong Antigravity MCP configuration'
-          print('All four archives contain their platform manifests and unchanged shared content.')
+          archive_path = Path(os.environ['RUNNER_TEMP']) / 'nibomo-1.47.0-claude.zip'
+          with ZipFile(archive_path) as archive:
+              files = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
+              assert set(files) == expected_files and len(files) == len(expected_files), 'Unexpected Claude ZIP contents'
+              assert archive.testzip() is None, 'Corrupt Claude ZIP member'
+              for name in files:
+                  assert archive.read(name) == Path(name).read_bytes(), f'Archive differs from source: {name}'
+          digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+          summary = f'Claude ZIP: {len(expected_files)} exact source files, SHA-256 {digest}'
+          print(summary)
+          with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as report:
+              report.write(summary + '\n')
           PY
-      - name: Inspect Gemini package with the official CLI
-        timeout-minutes: 5
-        env:
-          GEMINI_CLI_HOME: ${{ runner.temp }}/nibomo-gemini-profile
-        run: |
-          mkdir -p "$GEMINI_CLI_HOME" "$RUNNER_TEMP/nibomo-gemini-package/nibomo"
-          unzip -q dist/nibomo-*-gemini.zip -d "$RUNNER_TEMP/nibomo-gemini-package/nibomo"
-          printf 'y\n' | npx --yes @google/gemini-cli@0.62.0 extensions install "$RUNNER_TEMP/nibomo-gemini-package/nibomo" --consent
-          npx --yes @google/gemini-cli@0.62.0 extensions list
-          cmp gemini-extension.json "$GEMINI_CLI_HOME/.gemini/extensions/nibomo/gemini-extension.json"
       - uses: actions/upload-artifact@v7
         with:
-          name: nibomo-plugin-packages
-          path: companion/dist/*.zip
+          name: nibomo-claude-1.47.0
+          path: ${{ runner.temp }}/nibomo-1.47.0-claude.zip
           if-no-files-found: error
-
-  executor:
-    name: Executor typecheck
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: core/apps/executor
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ env.NIBOMO_COMPANION_SOURCE_SHA }}
-          path: companion
-          persist-credentials: false
-      - name: Verify the exact companion source
-        working-directory: companion
-        run: |
-          actual_source=$(git rev-parse HEAD)
-          test "$actual_source" = "$NIBOMO_COMPANION_SOURCE_SHA"
-          test -z "$(git status --porcelain)"
-          printf 'Validated companion source: %s\n' "$actual_source" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: kirill-markin/flashcards-open-source-app/.github/actions/checkout-core-source@408ff05aeba23e299d05a0acd307e6c77b6693b6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-      - name: Install pinned Executor dependencies
-        run: npm install --no-package-lock --ignore-scripts
-      - name: Type-check Executor app against the pinned framework
-        run: >-
-          ./node_modules/.bin/tsc --noEmit --strict --skipLibCheck
-          --module nodenext --moduleResolution nodenext --target es2022
-          --allowImportingTsExtensions index.ts provider.ts
