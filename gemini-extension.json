@@ -4,7 +4,10 @@
   "description": "Create, study, and improve flashcards with Nibomo through MCP. Continue learning at https://nibomo.com.",
   "mcpServers": {
     "nibomo": {
-      "httpUrl": "https://mcp.nibomo.com/mcp"
+      "httpUrl": "https://mcp.nibomo.com/mcp",
+      "headers": {
+        "X-Nibomo-Plugin": "gemini"
+      }
     }
   }
 }
