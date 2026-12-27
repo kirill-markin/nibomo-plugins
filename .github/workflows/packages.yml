@@ -205,7 +205,14 @@ jobs:
                           'additionalProperties': False,
                       }).validate(manifest)
                       assert manifest == {field: portable[field] for field in ['name', 'description']}, 'Wrong Antigravity identity'
-                      assert json.loads(archive.read('mcp_config.json')) == {'mcpServers': {'nibomo': {'serverUrl': 'https://mcp.nibomo.com/mcp'}}}, 'Wrong Antigravity MCP configuration'
+                      assert json.loads(archive.read('mcp_config.json')) == {
+                          'mcpServers': {
+                              'nibomo': {
+                                  'serverUrl': 'https://mcp.nibomo.com/mcp',
+                                  'headers': {'X-Nibomo-Plugin': 'antigravity'},
+                              }
+                          }
+                      }, 'Wrong Antigravity MCP configuration'
           print('All four archives contain their platform manifests and unchanged shared content.')
           PY
       - name: Inspect Gemini package with the official CLI
