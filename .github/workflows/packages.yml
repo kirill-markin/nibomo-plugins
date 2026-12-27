@@ -62,11 +62,17 @@ jobs:
           for field in ['name', 'version']:
               assert gemini[field] == portable[field], f'Gemini manifest disagrees on {field}'
           assert isinstance(gemini['description'], str) and all(value in gemini['description'] for value in ['Nibomo', 'MCP', portable['homepage']]), 'Missing Gemini description or website'
-          assert gemini['mcpServers'] == {'nibomo': {'httpUrl': endpoint}}, 'Wrong Gemini MCP configuration'
-          for filename in ['mcp.json', '.mcp.json']:
-              servers = json.loads((root / filename).read_text())['mcpServers']
-              assert list(servers) == ['nibomo'], f'Unexpected connector in {filename}'
-              assert servers['nibomo']['url'] == endpoint, f'Wrong endpoint in {filename}'
+          assert gemini['mcpServers'] == {
+              'nibomo': {'httpUrl': endpoint, 'headers': {'X-Nibomo-Plugin': 'gemini'}}
+          }, 'Wrong Gemini MCP configuration'
+          claude_mcp = json.loads((root / '.mcp.json').read_text())
+          assert claude_mcp['mcpServers'] == {
+              'nibomo': {'type': 'http', 'url': endpoint, 'headers': {'X-Nibomo-Plugin': 'claude'}}
+          }, 'Wrong Claude MCP configuration'
+          portable_mcp = json.loads((root / 'mcp.json').read_text())
+          assert portable_mcp['mcpServers'] == {
+              'nibomo': {'type': 'streamable-http', 'url': endpoint}
+          }, 'Wrong portable MCP configuration'
           for skill in (root / 'skills').iterdir():
               metadata = yaml.safe_load((skill / 'agents/openai.yaml').read_text())
               dependency = metadata['dependencies']['tools']
